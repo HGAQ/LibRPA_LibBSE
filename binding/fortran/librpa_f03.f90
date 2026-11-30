@@ -561,6 +561,7 @@ module librpa_f03
          procedure :: set_aux_bare_coulomb_k_2d_block => librpa_set_aux_bare_coulomb_k_2d_block
          procedure :: set_aux_cut_coulomb_k_2d_block => librpa_set_aux_cut_coulomb_k_2d_block
          procedure :: set_dielect_func_imagfreq => librpa_set_dielect_func_imagfreq
+         procedure :: set_velocity_matrix => librpa_set_velocity_matrix
          procedure :: set_band_kvec => librpa_set_band_kvec
          procedure :: set_wfc_band => librpa_set_wfc_band
          procedure :: set_wfc_band_spinor => librpa_set_wfc_band_spinor
@@ -826,6 +827,17 @@ module librpa_f03
          real(c_double), dimension(*), intent(in) :: omegas_imag
          real(c_double), dimension(*), intent(in) :: dielect_func
       end subroutine librpa_set_dielect_func_imagfreq_c
+
+      subroutine librpa_set_velocity_matrix_c(h, n_spins, n_kpts, n_states, velocity_real, velocity_imag) &
+            bind(c, name="librpa_set_velocity_matrix")
+         import :: c_ptr, c_int, c_double
+         type(c_ptr), value :: h
+         integer(c_int), value :: n_spins
+         integer(c_int), value :: n_kpts
+         integer(c_int), value :: n_states
+         real(c_double), dimension(*), intent(in) :: velocity_real
+         real(c_double), dimension(*), intent(in) :: velocity_imag
+      end subroutine librpa_set_velocity_matrix_c
 
       subroutine librpa_set_band_kvec_c(h, nkpts_band, kfrac_band) &
             bind(c, name="librpa_set_band_kvec")
@@ -2202,6 +2214,52 @@ contains
          deallocate(omegas_c, df_c)
       end if
    end subroutine librpa_set_dielect_func_imagfreq
+
+   !> @brief Set the velocity matrices in the Kohn-Sham basis for the analytic head/wing.
+   !>
+   !> velocity(i, j, alpha, ik, ispin) = <psi_{i,k}| v_alpha |psi_{j,k}> in Hartree atomic
+   !> units (velocity, not momentum, e.g. c*alpha for a four-component Hamiltonian).
+   !> All k points of the SCF grid are required on every process (replicated input).
+   !> The values are reordered into the C layout [spin][k][alpha][i][j].
+   !>
+   !> @param[in,out] this      Handler.
+   !> @param[in]     n_spins   Number of spin channels.
+   !> @param[in]     n_kpts    Number of SCF k-points.
+   !> @param[in]     n_states  Number of states.
+   !> @param[in]     velocity  Complex velocity matrices (n_states, n_states, 3, n_kpts, n_spins).
+   subroutine librpa_set_velocity_matrix(this, n_spins, n_kpts, n_states, velocity)
+      implicit none
+      class(LibrpaHandler), intent(inout) :: this
+      integer, intent(in) :: n_spins, n_kpts, n_states
+      complex(dp), dimension(n_states, n_states, 3, n_kpts, n_spins), intent(in) :: velocity
+
+      real(c_double), allocatable :: velocity_real_c(:), velocity_imag_c(:)
+      integer :: ispin, ik, i_alpha, i_state, j_state
+      integer(kind=8) :: flat_index
+
+      allocate(velocity_real_c(int(n_spins, 8)*n_kpts*3*n_states*n_states))
+      allocate(velocity_imag_c(int(n_spins, 8)*n_kpts*3*n_states*n_states))
+      do ispin = 1, n_spins
+         do ik = 1, n_kpts
+            do i_alpha = 1, 3
+               do i_state = 1, n_states
+                  do j_state = 1, n_states
+                     ! C index ((((s*nk + k)*3 + alpha)*n + i)*n + j), 0-based
+                     flat_index = ((((int(ispin - 1, 8)*n_kpts + (ik - 1))*3 + (i_alpha - 1))*n_states &
+                                  + (i_state - 1))*n_states + (j_state - 1)) + 1
+                     velocity_real_c(flat_index) = real(dble(velocity(i_state, j_state, i_alpha, ik, ispin)), &
+                                                        kind=c_double)
+                     velocity_imag_c(flat_index) = real(aimag(velocity(i_state, j_state, i_alpha, ik, ispin)), &
+                                                        kind=c_double)
+                  end do
+               end do
+            end do
+         end do
+      end do
+      call librpa_set_velocity_matrix_c(this%ptr_c_handle, int(n_spins, kind=c_int), int(n_kpts, kind=c_int), &
+                                        int(n_states, kind=c_int), velocity_real_c, velocity_imag_c)
+      deallocate(velocity_real_c, velocity_imag_c)
+   end subroutine librpa_set_velocity_matrix
 
    !> @brief Set k-points for band structure calculations.
    !>

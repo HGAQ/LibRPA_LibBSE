@@ -363,6 +363,7 @@ module librpa_f03
          procedure :: set_aux_bare_coulomb_k_2d_block => librpa_set_aux_bare_coulomb_k_2d_block
          procedure :: set_aux_cut_coulomb_k_2d_block => librpa_set_aux_cut_coulomb_k_2d_block
          procedure :: set_dielect_func_imagfreq => librpa_set_dielect_func_imagfreq
+         procedure :: set_velocity_matrix => librpa_set_velocity_matrix
          procedure :: set_band_kvec => librpa_set_band_kvec
          procedure :: set_wfc_band => librpa_set_wfc_band
          procedure :: set_wfc_band_spinor => librpa_set_wfc_band_spinor
@@ -885,6 +886,26 @@ contains
       real(dp), dimension(nfreq), intent(in) :: dielect_func
       call error_on_call("librpa_set_dielect_func_imagfreq")
    end subroutine librpa_set_dielect_func_imagfreq
+
+   !> @brief Set the velocity matrices in the Kohn-Sham basis for the analytic head/wing.
+   !>
+   !> velocity(i, j, alpha, ik, ispin) = <psi_{i,k}| v_alpha |psi_{j,k}> in Hartree atomic
+   !> units (velocity, not momentum, e.g. c*alpha for a four-component Hamiltonian).
+   !> All k points of the SCF grid are required on every process (replicated input).
+   !> The values are reordered into the C layout [spin][k][alpha][i][j].
+   !>
+   !> @param[in,out] this      Handler.
+   !> @param[in]     n_spins   Number of spin channels.
+   !> @param[in]     n_kpts    Number of SCF k-points.
+   !> @param[in]     n_states  Number of states.
+   !> @param[in]     velocity  Complex velocity matrices (n_states, n_states, 3, n_kpts, n_spins).
+   subroutine librpa_set_velocity_matrix(this, n_spins, n_kpts, n_states, velocity)
+      implicit none
+      class(LibrpaHandler), intent(inout) :: this
+      integer, intent(in) :: n_spins, n_kpts, n_states
+      complex(dp), dimension(n_states, n_states, 3, n_kpts, n_spins), intent(in) :: velocity
+      call error_on_call("librpa_set_velocity_matrix")
+   end subroutine librpa_set_velocity_matrix
 
    !> @brief Set k-points for band structure calculations.
    !>
