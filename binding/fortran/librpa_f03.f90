@@ -556,6 +556,7 @@ module librpa_f03
          procedure :: set_kgrids_kvec => librpa_set_kgrids_kvec
          procedure :: set_kq_mapping => librpa_set_kq_mapping
          procedure :: set_lri_coeff => librpa_set_lri_coeff
+         procedure :: set_lri_coeff_cplx => librpa_set_lri_coeff_cplx
          procedure :: set_aux_bare_coulomb_k_atom_pair => librpa_set_aux_bare_coulomb_k_atom_pair
          procedure :: set_aux_cut_coulomb_k_atom_pair => librpa_set_aux_cut_coulomb_k_atom_pair
          procedure :: set_aux_bare_coulomb_k_2d_block => librpa_set_aux_bare_coulomb_k_2d_block
@@ -742,6 +743,17 @@ module librpa_f03
          real(c_double), dimension(*), intent(in) :: coeff
          integer(c_int), value :: shrink_aux
       end subroutine librpa_set_lri_coeff_c
+
+      subroutine librpa_set_lri_coeff_cplx_c(h, routing, i_atom, j_atom, nao_i, nao_j, naux_i, &
+                                             r, coeff_real, coeff_imag, shrink_aux) &
+            bind(c, name="librpa_set_lri_coeff_cplx")
+         import :: c_ptr, c_int, c_double
+         type(c_ptr), value :: h
+         integer(c_int), value :: routing, i_atom, j_atom, nao_i, nao_j, naux_i
+         integer(c_int), dimension(3), intent(in) :: r
+         real(c_double), dimension(*), intent(in) :: coeff_real, coeff_imag
+         integer(c_int), value :: shrink_aux
+      end subroutine librpa_set_lri_coeff_cplx_c
 
       subroutine librpa_set_aux_bare_coulomb_k_atom_pair_c &
             (h, ik, i_atom, j_atom, naux_i, naux_j, vq_real, vq_imag, vq_threshold) &
@@ -2034,6 +2046,68 @@ contains
          deallocate(coeff_c)
       end if
    end subroutine librpa_set_lri_coeff
+
+   !> @brief Set complex LRI coefficients that are Hermitian in the two AO indices,
+   !>        C^P_{ba} = conj(C^P_{ab}) (e.g. a spinor atomic-orbital basis).
+   !>
+   !> @param[in,out] this     Handler.
+   !> @param[in] routing      Parallel routing (LibRI only).
+   !> @param[in] i_atom       Atom carrying the auxiliary functions (1-based).
+   !> @param[in] j_atom       Second atom (1-based).
+   !> @param[in] nao_i        Number of basis functions on i_atom.
+   !> @param[in] nao_j        Number of basis functions on j_atom.
+   !> @param[in] naux_i       Number of auxiliary functions on i_atom.
+   !> @param[in] r            Lattice vector of j_atom.
+   !> @param[in] coeff        Complex coefficients, shape (naux_i, nao_j, nao_i) as for set_lri_coeff.
+   !> @param[in] shrink_aux   Optional, use the shrink auxiliary basis.
+   subroutine librpa_set_lri_coeff_cplx(this, routing, i_atom, j_atom, nao_i, nao_j, naux_i, r, coeff, shrink_aux)
+      implicit none
+      class(LibrpaHandler), intent(inout) :: this
+      integer, intent(in) :: routing, i_atom, j_atom, nao_i, nao_j, naux_i
+      integer, dimension(3), intent(in) :: r
+      complex(dp), contiguous, intent(in) :: coeff(:, :, :)
+      logical, intent(in), optional :: shrink_aux
+
+      integer(c_int) :: r_c(3)
+      integer(c_int) :: routing_c, i_atom_c, j_atom_c, nao_i_c, nao_j_c, naux_i_c, shrink_aux_c
+      real(c_double), allocatable :: lri_coeff_real_c(:,:,:)
+      real(c_double), allocatable :: lri_coeff_imag_c(:,:,:)
+
+      ! Sanity check
+      if (size(coeff,1) /= naux_i .or. size(coeff,2) /= nao_j .or. size(coeff,3) /= nao_i) then
+         write(*,*) "wrong coeff shape: input (", naux_i, nao_i , nao_j, ") | ", &
+                    "internal (", size(coeff,1), size(coeff,2), size(coeff,3), ")"
+         error stop "librpa_set_lri_coeff_cplx: coeff has wrong shape"
+      end if
+
+      select case (routing)
+         case (LIBRPA_ROUTING_AUTO)
+         case (LIBRPA_ROUTING_LIBRI)
+         case default
+            write(*,*) "Invalid routing parameter for complex LRI coefficients:", routing
+            error stop
+      end select
+
+      r_c = int(r, kind=c_int)
+      routing_c = int(routing, c_int)
+      i_atom_c = int(i_atom-1, c_int)
+      j_atom_c = int(j_atom-1, c_int)
+      nao_i_c = int(nao_i, c_int)
+      nao_j_c = int(nao_j, c_int)
+      naux_i_c = int(naux_i, c_int)
+      shrink_aux_c = 0
+      if (present(shrink_aux)) then
+         if (shrink_aux) shrink_aux_c = 1
+      end if
+      allocate(lri_coeff_real_c(naux_i, nao_j, nao_i))
+      allocate(lri_coeff_imag_c(naux_i, nao_j, nao_i))
+      lri_coeff_real_c = real(coeff, kind=c_double)
+      lri_coeff_imag_c = real(aimag(coeff), kind=c_double)
+      call librpa_set_lri_coeff_cplx_c(this%ptr_c_handle, &
+            routing_c, i_atom_c, j_atom_c, nao_i_c, nao_j_c, naux_i_c, r_c, &
+            lri_coeff_real_c, lri_coeff_imag_c, shrink_aux_c)
+      deallocate(lri_coeff_real_c, lri_coeff_imag_c)
+   end subroutine librpa_set_lri_coeff_cplx
 
    !> @brief Internal: set Coulomb matrix (atom-pair format).
    !>

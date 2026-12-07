@@ -28,6 +28,7 @@
 #include "symmetry_context.h"
 #include "../utils/utils_mem.h"
 #include "atomic_basis.h"
+#include "libri_hermitian_cs.h"
 #include "meanfield_mpi.h"
 #include "geometry.h"
 #include "librpa_enums.h"
@@ -723,23 +724,25 @@ void Exx::build(const LibrpaParallelRouting routing,
     // global::ofs_myid << Cs.data_libri << std::endl;
     if (use_complex_exx_r)
     {
-        std::map<int, std::map<libri_types<int, int>::TAC, RI::Tensor<cplxdb>>> data_libri;
-        for (const auto &I_JR_C : Cs.data_libri)
+        // complex coefficient tiles (converted real LVL tiles, or the Hermitian spinor-AO tiles)
+        const cs_libri_cplx_map_t exx_cs_libri_cplx = get_cs_libri_cplx(Cs);
+        exx_libri_cplx.set_Cs(exx_cs_libri_cplx, libri_threshold_C);
+        if (Cs.is_complex)
         {
-            const auto I = I_JR_C.first;
-            for (const auto &JR_C : I_JR_C.second)
-            {
-                const auto J = JR_C.first.first;
-                const auto R = JR_C.first.second;
-                const auto &C = JR_C.second;
-                auto JR = std::pair<int, std::array<int, 3>>(J, R);
-                data_libri[I][JR] = RI::Global_Func::convert<cplxdb>(C);
-            }
+            if (use_symmetry_exx)
+                throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients (spinor-AO basis) do not support the symmetry-reduced EXX");
+            // second orientation of the Hermitian coefficient: conj(C^P_{ab})
+            libri_register_conjugate_cs(exx_libri_cplx.lri,
+                                        conjugate_cs_libri_cplx(exx_cs_libri_cplx),
+                                        libri_threshold_C);
         }
-        exx_libri_cplx.set_Cs(data_libri, libri_threshold_C);
     }
     else
+    {
+        if (Cs.is_complex)
+            throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients need the spinor (n_spinor = 2) wave-function layout in EXX");
         exx_libri.set_Cs(Cs.data_libri, libri_threshold_C);
+    }
     // exx_libri.set_Cs({}, libri_threshold_C);
     profiler.stop("build_real_space_exx_1");
     ofs_myid << "Finished setup Cs for EXX" << endl;
@@ -1017,9 +1020,21 @@ void Exx::build(const LibrpaParallelRouting routing,
 
                 global::profiler.start("build_real_space_exx_4", "Call libRI Hexx calculation");
                 if (use_complex_exx_r)
-                    exx_libri_cplx.cal_Hs();
+                {
+                    if (Cs.is_complex)
+                    {
+                        // Hermitian coefficients: one cal_loop3 per orientation term
+                        libri_cal_Hs_hermitian_cs(exx_libri_cplx);
+                    }
+                    else
+                    {
+                        exx_libri_cplx.cal_Hs();
+                    }
+                }
                 else
+                {
                     exx_libri.cal_Hs();
+                }
                 global::profiler.stop("build_real_space_exx_4");
                 release_free_mem();
 

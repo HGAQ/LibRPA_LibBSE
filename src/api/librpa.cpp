@@ -379,6 +379,12 @@ LIBRPA_CPP_H_METHOD_DEF_WRAP_VOID(
 )
 
 LIBRPA_CPP_H_METHOD_DEF_WRAP_VOID(
+    set_lri_coeff_cplx,
+    (LibrpaParallelRouting routing, int I, int J, int nbasis_i, int nbasis_j, int naux_mu, const int R[3], const double* Cs_real_in, const double* Cs_imag_in, int shrink_aux),
+    (routing, I, J, nbasis_i, nbasis_j, naux_mu, R, Cs_real_in, Cs_imag_in, shrink_aux)
+)
+
+LIBRPA_CPP_H_METHOD_DEF_WRAP_VOID(
     set_aux_bare_coulomb_k_atom_pair,
     (int ik, int I, int J, int naux_mu, int naux_nu, const double* Vq_real_in, const double* Vq_imag_in, double vq_threshold),
     (ik, I, J, naux_mu, naux_nu, Vq_real_in, Vq_imag_in, vq_threshold)

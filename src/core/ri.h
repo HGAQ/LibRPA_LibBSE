@@ -46,6 +46,10 @@ typedef atom_mapping<std::map<Vector3_Order<int>, std::shared_ptr<ComplexMatrix>
 typedef atom_mapping<std::map<Vector3_Order<double>, std::shared_ptr<ComplexMatrix>>>::pair_t_old
     atpair_k_cplx_mat_t;
 
+//! Complex LRI coefficient tiles in the LibRI layout: [I][{J, R}] -> tensor (aux on I, AO on I, AO on J)
+typedef std::map<int, std::map<libri_types<int, int>::TAC, RI::Tensor<std::complex<double>>>>
+    cs_libri_cplx_map_t;
+
 struct Cs_LRI
 {
 public:
@@ -54,6 +58,12 @@ public:
     atpair_R_mat_t data_IJR;
     // Tri-coefficient of localized RI (LRI) in real space, represented using LibRI tensor class
     std::map<int, std::map<libri_types<int, int>::TAC, RI::Tensor<double>>> data_libri;
+    //! true when the coefficients are complex and Hermitian in the two AO indices
+    //! (e.g. the Q4C spinor-AO basis, C^P_{ba} = conj(C^P_{ab})). The tiles are then
+    //! stored in data_libri_cplx and data_libri stays empty.
+    bool is_complex = false;
+    //! Complex LRI coefficient tiles, used when is_complex is true (LibRI routing only)
+    cs_libri_cplx_map_t data_libri_cplx;
 
     void clear();
 
@@ -63,6 +73,14 @@ public:
     // get the number of bytes of data.
     size_t n_data_bytes() const;
 };
+
+//! LibRI coefficient tiles as complex tensors: a copy of data_libri_cplx when the
+//! coefficients are complex, otherwise the real tiles converted to complex.
+cs_libri_cplx_map_t get_cs_libri_cplx(const Cs_LRI &Cs);
+
+//! Elementwise complex conjugate of every coefficient tile. For a Hermitian coefficient
+//! this is the tile of the swapped orientation C^P_{ba} that LibRI reads as C^P_{ab}.
+cs_libri_cplx_map_t conjugate_cs_libri_cplx(const cs_libri_cplx_map_t &cs_cplx);
 
 // extern Cs_LRI Cs_data;
 struct Cs_LRI_clx

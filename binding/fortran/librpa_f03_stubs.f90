@@ -358,6 +358,7 @@ module librpa_f03
          procedure :: set_kgrids_kvec => librpa_set_kgrids_kvec
          procedure :: set_kq_mapping => librpa_set_kq_mapping
          procedure :: set_lri_coeff => librpa_set_lri_coeff
+         procedure :: set_lri_coeff_cplx => librpa_set_lri_coeff_cplx
          procedure :: set_aux_bare_coulomb_k_atom_pair => librpa_set_aux_bare_coulomb_k_atom_pair
          procedure :: set_aux_cut_coulomb_k_atom_pair => librpa_set_aux_cut_coulomb_k_atom_pair
          procedure :: set_aux_bare_coulomb_k_2d_block => librpa_set_aux_bare_coulomb_k_2d_block
@@ -796,6 +797,29 @@ contains
       logical, intent(in), optional :: shrink_aux
       call error_on_call("librpa_set_lri_coeff")
    end subroutine librpa_set_lri_coeff
+
+   !> @brief Set complex LRI coefficients that are Hermitian in the two AO indices,
+   !>        C^P_{ba} = conj(C^P_{ab}) (e.g. a spinor atomic-orbital basis).
+   !>
+   !> @param[in,out] this     Handler.
+   !> @param[in] routing      Parallel routing (LibRI only).
+   !> @param[in] i_atom       Atom carrying the auxiliary functions (1-based).
+   !> @param[in] j_atom       Second atom (1-based).
+   !> @param[in] nao_i        Number of basis functions on i_atom.
+   !> @param[in] nao_j        Number of basis functions on j_atom.
+   !> @param[in] naux_i       Number of auxiliary functions on i_atom.
+   !> @param[in] r            Lattice vector of j_atom.
+   !> @param[in] coeff        Complex coefficients, shape (naux_i, nao_j, nao_i) as for set_lri_coeff.
+   !> @param[in] shrink_aux   Optional, use the shrink auxiliary basis.
+   subroutine librpa_set_lri_coeff_cplx(this, routing, i_atom, j_atom, nao_i, nao_j, naux_i, r, coeff, shrink_aux)
+      implicit none
+      class(LibrpaHandler), intent(inout) :: this
+      integer, intent(in) :: routing, i_atom, j_atom, nao_i, nao_j, naux_i
+      integer, dimension(3), intent(in) :: r
+      complex(dp), contiguous, intent(in) :: coeff(:, :, :)
+      logical, intent(in), optional :: shrink_aux
+      call error_on_call("librpa_set_lri_coeff_cplx")
+   end subroutine librpa_set_lri_coeff_cplx
 
    !> @brief Set bare Coulomb matrix elements (atom-pair format).
    !>

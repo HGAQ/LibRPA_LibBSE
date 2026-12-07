@@ -38,6 +38,7 @@
 #include "meanfield_mpi.h"
 #include "pbc.h"
 #include "ri.h"
+#include "libri_hermitian_cs.h"
 #include "utils_atomic_basis_blacs.h"
 #ifdef LIBRPA_USE_LIBRI
 #ifndef __GPU_RI
@@ -1179,6 +1180,15 @@ void Chi0::build_chi0_q_space_time(const LibrpaParallelRouting routing,
 {
     const bool use_soc = mf.get_n_spinor() > 1;
    // int R_tau_size = Rlist_gf.size() * tfg_.size();
+    if (Cs.is_complex)
+    {
+        if (routing != LIBRPA_ROUTING_LIBRI)
+            throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients are only supported by the LibRI routing of chi0");
+        if (!use_soc)
+            throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients need the spinor (n_spinor = 2) wave-function layout");
+        if (this->use_symmetry_context && this->symmetry_context.available)
+            throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients (spinor-AO basis) do not support the k-point symmetry reduction");
+    }
     if (routing == LIBRPA_ROUTING_LIBRI)
     {
         if (comm_h.is_root())
@@ -2347,23 +2357,23 @@ void Chi0::build_chi0_q_space_time_LibRI_routing(const Cs_LRI &Cs,
     // TODO: template Cs_LRI
     if constexpr (std::is_same<Tdata, std::complex<double>>::value)
     {
-        std::map<int, std::map<libri_types<int, int>::TAC, RI::Tensor<Tdata>>> data_libri;
-        for (const auto &I_JR_C : Cs.data_libri)
+        // complex coefficient tiles (converted real LVL tiles, or the Hermitian spinor-AO tiles)
+        const cs_libri_cplx_map_t chi0_cs_libri_cplx = get_cs_libri_cplx(Cs);
+        rpa.set_Cs(chi0_cs_libri_cplx, libri_threshold_C);
+        if (Cs.is_complex)
         {
-            const auto I = I_JR_C.first;
-            for (const auto &JR_C : I_JR_C.second)
-            {
-                const auto J = JR_C.first.first;
-                const auto R = JR_C.first.second;
-                const auto &C = JR_C.second;
-                auto JR = std::pair<int, std::array<int, 3>>(J, R);
-                data_libri[I][JR] = RI::Global_Func::convert<Tdata>(C);
-            }
+            // second orientation of the Hermitian coefficient: conj(C^P_{ab})
+            libri_register_conjugate_cs(rpa.lri, conjugate_cs_libri_cplx(chi0_cs_libri_cplx),
+                                        libri_threshold_C);
         }
-        rpa.set_Cs(data_libri, libri_threshold_C);
     }
     else
+    {
+        if (Cs.is_complex)
+            throw LIBRPA_RUNTIME_ERROR(
+                "complex LRI coefficients need the complex (spinor) chi0 LibRI path");
         rpa.set_Cs(Cs.data_libri, libri_threshold_C);
+    }
 
     // Cs_libri.clear();
     // librpa_int::utils::release_free_mem();
@@ -2516,7 +2526,15 @@ void Chi0::build_chi0_q_space_time_LibRI_routing(const Cs_LRI &Cs,
                     global::profiler.stop("chi0_cal_entry_wait");
                     global::ofs_myid << "rpa.cal_chi0s begin,    tau = " << tau << "\n";
                     global::profiler.start("chi0_libri_routing_cal_chi0s", "Call cal_chi0s");
-                    rpa.cal_chi0s();
+                    if (Cs.is_complex)
+                    {
+                        // Hermitian coefficients: one cal_loop3 per orientation term
+                        libri_cal_chi0s_hermitian_cs(rpa);
+                    }
+                    else
+                    {
+                        rpa.cal_chi0s();
+                    }
                     global::profiler.stop("chi0_libri_routing_cal_chi0s");
                     global::ofs_myid << "rpa.cal_chi0s finished, tau = " << tau << "\n";
 

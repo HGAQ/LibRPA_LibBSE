@@ -112,6 +112,9 @@ void set_lri_coeff_impl(LibrpaHandler* h, LibrpaParallelRouting routing, int I, 
     if (pds->basis_wfc[I] != as_size(nbasis_i) || pds->basis_wfc[J] != as_size(nbasis_j))
         throw LIBRPA_RUNTIME_ERROR("LRI coefficient wave-function dimension is inconsistent with target basis");
 
+    if (cs_data.is_complex)
+        throw LIBRPA_RUNTIME_ERROR("real LRI coefficients cannot be mixed with complex coefficients");
+
     if (routing == LIBRPA_ROUTING_LIBRI)
     {
         const std::array<int, 3> Ra{R[0], R[1], R[2]};
@@ -137,6 +140,62 @@ void set_lri_coeff_impl(LibrpaHandler* h, LibrpaParallelRouting routing, int I, 
         cs_data.data_IJR[I][J][box] = cs_ptr;
         cs_data.use_libri = false;
     }
+
+    profiler.stop(tname);
+}
+
+void set_lri_coeff_cplx_impl(LibrpaHandler* h, LibrpaParallelRouting routing, int I, int J,
+                             int nbasis_i, int nbasis_j, int naux_mu, const int R[3],
+                             const double* Cs_real_in, const double* Cs_imag_in,
+                             bool shrink_aux, const std::string &tname)
+{
+    using namespace librpa_int;
+    using librpa_int::global::profiler;
+
+    profiler.start(tname, LIBRPA_VERBOSE_DEBUG);
+
+    auto pds = api::get_dataset_instance(h);
+    auto &cs_data = shrink_aux ? pds->cs_data_shrink : pds->cs_data;
+    const auto &basis_aux = shrink_aux ? pds->basis_aux_shrink : pds->basis_aux;
+
+    if (!pds->basis_wfc.initialized())
+        throw LIBRPA_RUNTIME_ERROR("wave function basis not set, call (librpa_)set_ao_basis_wfc first");
+    if (!basis_aux.initialized())
+    {
+        if (shrink_aux)
+            throw LIBRPA_RUNTIME_ERROR("shrink auxiliary basis not set, call (librpa_)set_ao_basis_aux_shrink first");
+        throw LIBRPA_RUNTIME_ERROR("auxiliary basis not set, call (librpa_)set_ao_basis_aux first");
+    }
+    if (routing != LIBRPA_ROUTING_LIBRI && routing != LIBRPA_ROUTING_AUTO)
+        throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients are only supported by the LibRI routing");
+    if (!cs_data.data_libri.empty())
+        throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients cannot be mixed with real coefficients");
+
+    const size_t cs_size = nbasis_i * nbasis_j * naux_mu;
+    const size_t n_ij = nbasis_i * nbasis_j;
+
+    if (basis_aux[I] != as_size(naux_mu))
+        throw LIBRPA_RUNTIME_ERROR("LRI coefficient auxiliary dimension is inconsistent with target basis");
+    if (pds->basis_wfc[I] != as_size(nbasis_i) || pds->basis_wfc[J] != as_size(nbasis_j))
+        throw LIBRPA_RUNTIME_ERROR("LRI coefficient wave-function dimension is inconsistent with target basis");
+
+    const std::array<int, 3> Ra{R[0], R[1], R[2]};
+    // Same transposition as the real path: input (aux fastest) -> tensor (aux, i, j)
+    auto cs_cplx_data = std::make_shared<std::valarray<std::complex<double>>>(cs_size);
+    for (size_t i_row = 0; i_row < n_ij; i_row++)
+    {
+        for (size_t i_col = 0; i_col != as_size(naux_mu); i_col++)
+        {
+            (*cs_cplx_data)[i_col * n_ij + i_row] =
+                std::complex<double>(Cs_real_in[i_row * naux_mu + i_col],
+                                     Cs_imag_in[i_row * naux_mu + i_col]);
+        }
+    }
+    const std::initializer_list<std::size_t> shape{as_size(naux_mu), as_size(nbasis_i),
+                                                   as_size(nbasis_j)};
+    cs_data.data_libri_cplx[I][{J, Ra}] = RI::Tensor<std::complex<double>>(shape, cs_cplx_data);
+    cs_data.use_libri = true;
+    cs_data.is_complex = true;
 
     profiler.stop(tname);
 }
@@ -1026,6 +1085,18 @@ void librpa_set_lri_coeff(LibrpaHandler* h, LibrpaParallelRouting routing, int I
     set_lri_coeff_impl(h, routing, I, J, nbasis_i, nbasis_j, naux_mu, R, Cs_in,
                        use_shrink_aux,
                        use_shrink_aux ? "api_set_lri_coeff_shrink" : "api_set_lri_coeff");
+}
+
+void librpa_set_lri_coeff_cplx(LibrpaHandler* h, LibrpaParallelRouting routing, int I, int J,
+                               int nbasis_i, int nbasis_j, int naux_mu, const int R[3],
+                               const double* Cs_real_in, const double* Cs_imag_in,
+                               int shrink_aux)
+{
+    const bool use_shrink_aux = shrink_aux > 0;
+    set_lri_coeff_cplx_impl(h, routing, I, J, nbasis_i, nbasis_j, naux_mu, R, Cs_real_in,
+                            Cs_imag_in, use_shrink_aux,
+                            use_shrink_aux ? "api_set_lri_coeff_cplx_shrink"
+                                           : "api_set_lri_coeff_cplx");
 }
 
 static void _set_aux_coulomb_k_atom_pair(const librpa_int::Vector3_Order<double> &qvec,

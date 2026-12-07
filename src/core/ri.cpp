@@ -1,6 +1,12 @@
 #include "ri.h"
 
+#include <complex>
 #include <memory.h>
+#include <stdexcept>
+
+#ifdef LIBRPA_USE_LIBRI
+#include <RI/global/Global_Func-2-Tensor.h>
+#endif
 
 // #include "../math/utils_matrix_mpi.h"
 // #include "../math/matrix.h"
@@ -31,6 +37,8 @@ void Cs_LRI::clear()
 {
     this->data_IJR.clear();
     this->data_libri.clear();
+    this->data_libri_cplx.clear();
+    this->is_complex = false;
 }
 
 size_t Cs_LRI::n_keys() const
@@ -39,6 +47,10 @@ size_t Cs_LRI::n_keys() const
     if (this->use_libri)
     {
         for (const auto &I_JR_data: this->data_libri)
+        {
+            nk += I_JR_data.second.size();
+        }
+        for (const auto &I_JR_data: this->data_libri_cplx)
         {
             nk += I_JR_data.second.size();
         }
@@ -68,6 +80,13 @@ size_t Cs_LRI::n_data_bytes() const
                 nb += JR_data.second.data->size();
             }
         }
+        for (const auto &I_JR_data: this->data_libri_cplx)
+        {
+            for (const auto &JR_data: I_JR_data.second)
+            {
+                nb += 2 * JR_data.second.data->size();
+            }
+        }
     }
     else
     {
@@ -83,6 +102,55 @@ size_t Cs_LRI::n_data_bytes() const
         }
     }
     return nb;
+}
+
+cs_libri_cplx_map_t get_cs_libri_cplx(const Cs_LRI &Cs)
+{
+    cs_libri_cplx_map_t cs_cplx;
+    if (Cs.is_complex)
+    {
+        cs_cplx = Cs.data_libri_cplx;
+        return cs_cplx;
+    }
+#ifdef LIBRPA_USE_LIBRI
+    for (const auto &I_JR_C : Cs.data_libri)
+    {
+        const auto I = I_JR_C.first;
+        for (const auto &JR_C : I_JR_C.second)
+        {
+            const auto &JR = JR_C.first;
+            // real LVL coefficient tile -> complex tensor with zero imaginary part
+            cs_cplx[I][JR] = RI::Global_Func::convert<std::complex<double>>(JR_C.second);
+        }
+    }
+#else
+    if (!Cs.data_libri.empty())
+        throw std::runtime_error("get_cs_libri_cplx: real LibRI tensors need LibRPA built with LibRI");
+#endif
+    return cs_cplx;
+}
+
+cs_libri_cplx_map_t conjugate_cs_libri_cplx(const cs_libri_cplx_map_t &cs_cplx)
+{
+    cs_libri_cplx_map_t cs_cplx_conj;
+    for (const auto &I_JR_C : cs_cplx)
+    {
+        const auto I = I_JR_C.first;
+        for (const auto &JR_C : I_JR_C.second)
+        {
+            const auto &JR = JR_C.first;
+            const auto &cs_tile = JR_C.second;
+            // conj(C^P_{ab}) elementwise, same (aux, AO_I, AO_J) layout
+            RI::Tensor<std::complex<double>> cs_tile_conj(cs_tile.shape);
+            const std::size_t n_values = cs_tile.data->size();
+            for (std::size_t i_value = 0; i_value < n_values; i_value++)
+            {
+                (*cs_tile_conj.data)[i_value] = std::conj((*cs_tile.data)[i_value]);
+            }
+            cs_cplx_conj[I][JR] = cs_tile_conj;
+        }
+    }
+    return cs_cplx_conj;
 }
 
 // Cs_LRI Cs_data;

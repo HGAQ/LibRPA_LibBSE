@@ -309,6 +309,30 @@ void librpa_set_lri_coeff(LibrpaHandler* h, LibrpaParallelRouting routing, int I
                           const double* Cs_in, int shrink_aux LIBRPA_INPUT_DEFAULT(0));
 
 /**
+ * @brief Set complex LRI (triple) coefficients that are Hermitian in the two AO indices,
+ *        C^P_{ba} = conj(C^P_{ab}), e.g. in a spinor atomic-orbital basis.
+ *
+ * Only the LibRI routing is supported. All coefficients of a run must be set either with
+ * this function or with librpa_set_lri_coeff; mixing is an error.
+ *
+ * @param[in] h          Handler.
+ * @param[in] routing    Parallel routing strategy (LIBRPA_ROUTING_LIBRI or AUTO).
+ * @param[in] I          Atom I index (0-based), carrying the auxiliary functions.
+ * @param[in] J          Atom J index (0-based).
+ * @param[in] nbasis_i   Number of basis functions on atom I.
+ * @param[in] nbasis_j   Number of basis functions on atom J.
+ * @param[in] naux_mu    Number of auxiliary functions on atom I.
+ * @param[in] R          Lattice vector [R1, R2, R3] of atom J.
+ * @param[in] Cs_real_in Real part of the coefficients, same layout as Cs_in of librpa_set_lri_coeff.
+ * @param[in] Cs_imag_in Imaginary part of the coefficients, same layout.
+ * @param[in] shrink_aux If positive, parse coefficients to the shrink auxiliary basis.
+ */
+void librpa_set_lri_coeff_cplx(LibrpaHandler* h, LibrpaParallelRouting routing, int I, int J,
+                               int nbasis_i, int nbasis_j, int naux_mu, const int R[3],
+                               const double* Cs_real_in, const double* Cs_imag_in,
+                               int shrink_aux LIBRPA_INPUT_DEFAULT(0));
+
+/**
  * @brief Set bare Coulomb matrix elements (atom-pair format).
  *
  * @param[in] h               Handler.

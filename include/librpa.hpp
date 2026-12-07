@@ -473,6 +473,25 @@ public:
                        int shrink_aux = 0);
 
     /**
+     * @brief Set complex LRI coefficients that are Hermitian in the two AO indices
+     *        (C^P_{ba} = conj(C^P_{ab})), e.g. in a spinor atomic-orbital basis.
+     * @param[in] routing Parallel routing strategy (LibRI only).
+     * @param[in] I Atom index carrying the auxiliary functions.
+     * @param[in] J Second atom index.
+     * @param[in] nbasis_i Basis size on atom I.
+     * @param[in] nbasis_j Basis size on atom J.
+     * @param[in] naux_mu Auxiliary basis size.
+     * @param[in] R Lattice vector.
+     * @param[in] Cs_real_in Real part of the RI coefficients (layout of set_lri_coeff).
+     * @param[in] Cs_imag_in Imaginary part of the RI coefficients.
+     * @param[in] shrink_aux Nonzero selects the compressed auxiliary basis.
+     */
+    void set_lri_coeff_cplx(LibrpaParallelRouting routing, int I, int J, int nbasis_i,
+                            int nbasis_j, int naux_mu, const int R[3],
+                            const double *Cs_real_in, const double *Cs_imag_in,
+                            int shrink_aux = 0);
+
+    /**
      * @brief Set bare Coulomb matrix elements in atom-pair format.
      * @param[in] ik K-point index.
      * @param[in] I First atom index.

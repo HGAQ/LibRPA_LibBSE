@@ -41,6 +41,7 @@
 #include "atom.h"
 #include "atomic_basis.h"
 #include "chi0.h"
+#include "libri_hermitian_cs.h"
 #include "epsilon.h"
 #include "geometry.h"
 #include "meanfield_mpi.h"
@@ -1776,23 +1777,23 @@ void G0W0::build_spacetime(
             std::make_shared<RI::Parallel_LRI_Equally_Weighted<int, int, 3, cplxdb>>(atom_nw);
 #endif
         gw_libri_cplx.set_parallel(comm_h.comm, atoms_pos, pbc.latvec_array, pbc.period_array);
-        ztensor_map data_libri;
-        for (const auto &I_JR_C : LRI_Cs.data_libri)
+        // complex coefficient tiles (converted real LVL tiles, or the Hermitian spinor-AO tiles)
+        const cs_libri_cplx_map_t sigc_cs_libri_cplx = get_cs_libri_cplx(LRI_Cs);
+        gw_libri_cplx.set_Cs(sigc_cs_libri_cplx, this->libri_threshold_C);
+        if (LRI_Cs.is_complex)
         {
-            const auto I = I_JR_C.first;
-            for (const auto &JR_C : I_JR_C.second)
-            {
-                const auto J = JR_C.first.first;
-                const auto R = JR_C.first.second;
-                const auto &C = JR_C.second;
-                auto JR = std::pair<int, std::array<int, 3>>(J, R);
-                data_libri[I][JR] = RI::Global_Func::convert<cplxdb>(C);
-            }
+            if (this->use_symmetry_context && symmetry_context.available)
+                throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients (spinor-AO basis) do not support the k-point symmetry reduction in GW");
+            // second orientation of the Hermitian coefficient: conj(C^P_{ab})
+            libri_register_conjugate_cs(gw_libri_cplx.lri,
+                                        conjugate_cs_libri_cplx(sigc_cs_libri_cplx),
+                                        this->libri_threshold_C);
         }
-        gw_libri_cplx.set_Cs(data_libri, this->libri_threshold_C);
     }
     else
     {
+        if (LRI_Cs.is_complex)
+            throw LIBRPA_RUNTIME_ERROR("complex LRI coefficients need the spinor (n_spinor = 2) wave-function layout in GW");
 #ifndef __GPU_RI
         gw_libri.lri.parallel =
             std::make_shared<RI::Parallel_LRI_Equally_Weighted<int, int, 3, double>>(atom_nw);
@@ -2182,7 +2183,15 @@ void G0W0::build_spacetime(
                             comm_h.barrier();
                             global::profiler.stop("g0w0_cal_sigc_entry_wait");
                             global::profiler.start("g0w0_build_spacetime_5", "Call libRI cal_Sigc");
-                            gw_libri_cplx.cal_Sigmas();
+                            if (LRI_Cs.is_complex)
+                            {
+                                // Hermitian coefficients: one cal_loop3 per orientation term
+                                libri_cal_Sigmas_hermitian_cs(gw_libri_cplx);
+                            }
+                            else
+                            {
+                                gw_libri_cplx.cal_Sigmas();
+                            }
                             if (restore_input_sigc_output && !defer_spinor_sigc_restore)
                             {
                                 gw_libri_cplx.Sigmas =
