@@ -32,6 +32,8 @@ namespace librpa::reader
 {
 
 #define READER_LRICOEF_V1_MARKER -10267453
+// Same table layout as v1, complex<double> payload (Q4C spinor-AO Hermitian coefficients).
+#define READER_LRICOEF_V1_COMPLEX_MARKER -10267454
 
 using std::ifstream;
 using std::string;
@@ -118,12 +120,32 @@ static void set_lri_coeff(ReaderContext &ctx, const std::string &keyword, Librpa
     ctx.h.set_lri_coeff(routing, I, J, nbasis_i, nbasis_j, naux_mu, R, Cs_in, shrink_aux);
 }
 
-static bool get_Cs_binary_data_size(int n_i, int n_j, int n_mu, std::streamoff &data_size)
+// Complex payload: interleaved (re, im) pairs in the same (ij, mu) order as the real payload.
+static void set_lri_coeff_cplx_from_interleaved(ReaderContext &ctx, const std::string &keyword,
+                                                LibrpaParallelRouting routing,
+                                                int I, int J, int nbasis_i, int nbasis_j, int naux_mu,
+                                                const int R[3], const double *Cs_interleaved_in)
+{
+    const int shrink_aux = keyword == ctx.params.prefix_lri_coeff_shrink ? 1 : 0;
+    const std::size_t n_values = static_cast<std::size_t>(nbasis_i) * nbasis_j * naux_mu;
+    std::vector<double> cs_real_values(n_values);
+    std::vector<double> cs_imag_values(n_values);
+    for (std::size_t i_value = 0; i_value != n_values; ++i_value)
+    {
+        cs_real_values[i_value] = Cs_interleaved_in[2 * i_value];
+        cs_imag_values[i_value] = Cs_interleaved_in[2 * i_value + 1];
+    }
+    ctx.h.set_lri_coeff_cplx(routing, I, J, nbasis_i, nbasis_j, naux_mu, R,
+                             cs_real_values.data(), cs_imag_values.data(), shrink_aux);
+}
+
+static bool get_Cs_binary_data_size(int n_i, int n_j, int n_mu, std::streamoff &data_size,
+                                    std::size_t element_size = sizeof(double))
 {
     if (n_i <= 0 || n_j <= 0 || n_mu <= 0) return false;
 
     const auto max_count = static_cast<unsigned long long>(
-        std::numeric_limits<std::streamoff>::max() / sizeof(double));
+        std::numeric_limits<std::streamoff>::max() / element_size);
     auto count = static_cast<unsigned long long>(n_i);
     const auto n_j_ull = static_cast<unsigned long long>(n_j);
     const auto n_mu_ull = static_cast<unsigned long long>(n_mu);
@@ -133,8 +155,19 @@ static bool get_Cs_binary_data_size(int n_i, int n_j, int n_mu, std::streamoff &
     if (count > max_count / n_mu_ull) return false;
     count *= n_mu_ull;
 
-    data_size = static_cast<std::streamoff>(count * sizeof(double));
+    data_size = static_cast<std::streamoff>(count * element_size);
     return true;
+}
+
+// Payload element size of a v1-layout file: 8 (real) or 16 (complex) bytes.
+static std::size_t Cs_binary_v1_element_size(const string &file_path)
+{
+    ifstream infile(file_path, std::ios::in | std::ios::binary);
+    int marker = 0;
+    infile.read((char *) &marker, sizeof(int));
+    if (infile.good() && marker == READER_LRICOEF_V1_COMPLEX_MARKER)
+        return 2 * sizeof(double);
+    return sizeof(double);
 }
 
 static_assert(sizeof(int) == sizeof(std::int32_t),
@@ -173,6 +206,7 @@ struct CsBinaryV1ReadTask
     int n_i = 0;
     int n_j = 0;
     int n_mu = 0;
+    bool complex_payload = false;
 };
 
 struct CsBinaryV1CollectedRead
@@ -248,7 +282,8 @@ bool parse_Cs_binary_v1_header(const string &file_path,
     infile.read((char *) &ncell, sizeof(int));
     infile.read((char *) &n_apcell_file, sizeof(std::int64_t));
     infile.read((char *) &n_apcell_file_max, sizeof(std::int64_t));
-    if (!infile.good() || marker != READER_LRICOEF_V1_MARKER)
+    if (!infile.good() ||
+        (marker != READER_LRICOEF_V1_MARKER && marker != READER_LRICOEF_V1_COMPLEX_MARKER))
     {
         return fail("Invalid binary Cs v1 marker in: " + file_path);
     }
@@ -399,6 +434,7 @@ void validate_Cs_binary_v1_blocks(const string &file_path,
                                   const std::vector<size_t> &basis_wfc,
                                   const std::vector<size_t> &basis_aux)
 {
+    const std::size_t element_size = Cs_binary_v1_element_size(file_path);
     if (basis_wfc.empty())
     {
         throw std::runtime_error(file_path +
@@ -430,7 +466,7 @@ void validate_Cs_binary_v1_blocks(const string &file_path,
             block, basis_wfc, basis_aux, file_path, n_i, n_j, n_mu);
 
         std::streamoff data_size = 0;
-        if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size) ||
+        if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size, element_size) ||
             block.offset < 0 ||
             block.offset > std::numeric_limits<std::streamoff>::max() ||
             data_size > file_size - static_cast<std::streamoff>(block.offset))
@@ -471,6 +507,8 @@ std::vector<CsBinaryV1ReadTask> make_Cs_binary_v1_read_tasks(
             file_path, natom, ncell, file_size);
         validate_Cs_binary_v1_blocks(
             file_path, natom, file_size, records, basis_wfc, basis_aux);
+        const std::size_t element_size = Cs_binary_v1_element_size(file_path);
+        const bool complex_payload = element_size == 2 * sizeof(double);
 
         std::vector<CsBinaryV1ReadTask> file_tasks;
         file_tasks.reserve(records.size());
@@ -486,12 +524,12 @@ std::vector<CsBinaryV1ReadTask> make_Cs_binary_v1_read_tasks(
                 block, basis_wfc, basis_aux, file_path, n_i, n_j, n_mu);
 
             std::streamoff data_size = 0;
-            if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size))
+            if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size, element_size))
             {
                 throw std::runtime_error("Invalid Cs reader v1 block dimensions in: " +
                                          file_path);
             }
-            file_tasks.push_back({file_path, i, block, data_size, n_i, n_j, n_mu});
+            file_tasks.push_back({file_path, i, block, data_size, n_i, n_j, n_mu, complex_payload});
         }
 
         std::sort(file_tasks.begin(), file_tasks.end(),
@@ -638,18 +676,28 @@ void read_Cs_binary_v1_tasks(ReaderContext &ctx, const std::vector<CsBinaryV1Rea
 
         for (const auto &task: read.tasks)
         {
-            std::shared_ptr<matrix> cs_ptr = std::make_shared<matrix>();
-            cs_ptr->create(task.n_i * task.n_j, task.n_mu);
             const auto buffer_offset =
                 checked_streamoff_to_size(
                     static_cast<std::streamoff>(task.block.offset) - read.offset,
                     task.file_path);
-            std::memcpy(cs_ptr->c, buffer.data() + buffer_offset,
-                        checked_streamoff_to_size(task.nbytes, task.file_path));
-
             const int ia1 = task.block.ia1 - 1;
             const int ia2 = task.block.ia2 - 1;
             int R[3] = {task.block.R[0], task.block.R[1], task.block.R[2]};
+            if (task.complex_payload)
+            {
+                std::vector<double> cs_interleaved_values(
+                    checked_streamoff_to_size(task.nbytes, task.file_path) / sizeof(double));
+                std::memcpy(cs_interleaved_values.data(), buffer.data() + buffer_offset,
+                            checked_streamoff_to_size(task.nbytes, task.file_path));
+                set_lri_coeff_cplx_from_interleaved(ctx, keyword, ctx.opts.parallel_routing, ia1, ia2,
+                                                    task.n_i, task.n_j, task.n_mu, R,
+                                                    cs_interleaved_values.data());
+                continue;
+            }
+            std::shared_ptr<matrix> cs_ptr = std::make_shared<matrix>();
+            cs_ptr->create(task.n_i * task.n_j, task.n_mu);
+            std::memcpy(cs_ptr->c, buffer.data() + buffer_offset,
+                        checked_streamoff_to_size(task.nbytes, task.file_path));
             set_lri_coeff(ctx, keyword, ctx.opts.parallel_routing, ia1, ia2,
                                  task.n_i, task.n_j, task.n_mu, R, cs_ptr->c);
         }
@@ -714,6 +762,7 @@ int detect_Cs_reader_version(ReaderContext &ctx, const string &dir_path, const s
     {
         if (marker_or_natom >= 0) return 0;
         if (marker_or_natom == READER_LRICOEF_V1_MARKER) return 1;
+        if (marker_or_natom == READER_LRICOEF_V1_COMPLEX_MARKER) return 1;
 
         throw std::logic_error(
             files.front() + ": unknown LRI coefficient reader marker " +
@@ -932,6 +981,8 @@ static size_t handle_Cs_file_binary(ReaderContext &ctx, const string &file_path,
         const auto &basis_aux = target_aux_basis_sizes_for_keyword(ctx, keyword);
         validate_Cs_binary_v1_blocks(
             file_path, natom, file_size, records, basis_wfc, basis_aux);
+        const std::size_t element_size = Cs_binary_v1_element_size(file_path);
+        const bool complex_payload = element_size == 2 * sizeof(double);
 
         ifstream infile(file_path, std::ios::in | std::ios::binary);
         if (!infile.good())
@@ -959,10 +1010,26 @@ static size_t handle_Cs_file_binary(ReaderContext &ctx, const string &file_path,
                 block, basis_wfc, basis_aux, file_path, n_i, n_j, n_mu);
 
             std::streamoff data_size = 0;
-            if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size))
+            if (!get_Cs_binary_data_size(n_i, n_j, n_mu, data_size, element_size))
             {
                 throw std::runtime_error("Invalid Cs reader v1 block dimensions in: " +
                                          file_path);
+            }
+
+            int R[3] = {block.R[0], block.R[1], block.R[2]};
+            if (complex_payload)
+            {
+                std::vector<double> cs_interleaved_values(static_cast<std::size_t>(data_size) / sizeof(double));
+                infile.seekg(static_cast<std::streamoff>(block.offset), std::ios::beg);
+                infile.read((char *) cs_interleaved_values.data(), data_size);
+                if (!infile.good())
+                {
+                    throw std::runtime_error("Failed to read complex Cs reader v1 payload in: " +
+                                             file_path);
+                }
+                set_lri_coeff_cplx_from_interleaved(ctx, keyword, ctx.opts.parallel_routing, ia1, ia2,
+                                                    n_i, n_j, n_mu, R, cs_interleaved_values.data());
+                continue;
             }
 
             shared_ptr<matrix> cs_ptr = make_shared<matrix>();
@@ -975,7 +1042,6 @@ static size_t handle_Cs_file_binary(ReaderContext &ctx, const string &file_path,
                                          file_path);
             }
 
-            int R[3] = {block.R[0], block.R[1], block.R[2]};
             set_lri_coeff(ctx, keyword, ctx.opts.parallel_routing, ia1, ia2,
                                  n_i, n_j, n_mu, R, cs_ptr->c);
         }
@@ -1377,6 +1443,11 @@ static size_t handle_Cs_file_binary_by_ids(ReaderContext &ctx, const string &fil
             {
                 throw std::runtime_error("Invalid Cs reader v1 block dimensions in: " +
                                          file_path);
+            }
+            if (Cs_binary_v1_element_size(file_path) != sizeof(double))
+            {
+                throw std::runtime_error("complex Cs reader v1 files are not supported by the id-selected "
+                                         "legacy distribution path: " + file_path);
             }
 
             shared_ptr<matrix> cs_ptr = make_shared<matrix>();
