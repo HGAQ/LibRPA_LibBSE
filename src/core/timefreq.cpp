@@ -187,6 +187,16 @@ void TFGrids::generate_static_export(const TFGrids &source)
     for (std::size_t it=0; it<n_grids; ++it) costrans_t2f(0,it)=2.0*time_weights[it];
 }
 
+void TFGrids::generate_single_frequency(double omega)
+{
+    if (!std::isfinite(omega) || omega < 0.)
+        throw LIBRPA_RUNTIME_ERROR("imported imaginary frequency must be finite and nonnegative");
+    reset(1);
+    grid_type = LIBRPA_TFGRID_EVEN_SPACED;
+    freq_nodes[0] = omega;
+    freq_weights[0] = 0.; // No quadrature weight: this is a sample, not an integral.
+}
+
 void TFGrids::generate_evenspaced(double emin, double interval)
 {
     if ( emin <= 0 )

@@ -4487,6 +4487,87 @@ void diele_func::rewrite_eps_abf_space(
         desc_cart, qx_leb, qy_leb, qz_leb, rho);
 }
 
+void diele_func::rewrite_eps_abf_space(matrix_m<std::complex<double>> &eps_block, const int ifreq,
+                                       const matrix_m<std::complex<double>> &sqrtv_block,
+                                       const matrix_m<std::complex<double>> &coul_eigen_block,
+                                       const ArrayDesc &desc_nabf_nabf_opt,
+                                       const std::size_t n_nonsingular_in,
+                                       const double sqrt_coulomb_threshold,
+                                       const bool use_cholesky, const bool use_device)
+{
+    using Z = std::complex<double>;
+    (void)use_cholesky;
+    (void)use_device;
+    const int n_abf = desc_nabf_nabf_opt.m();
+    if (n_abf <= 0 || desc_nabf_nabf_opt.n() != n_abf)
+        throw LIBRPA_RUNTIME_ERROR("ABF-space wing rewrite expects a square distributed descriptor");
+    if (n_nonsingular_in == 0 || n_nonsingular_in > static_cast<std::size_t>(n_abf))
+    {
+        std::ostringstream oss;
+        oss << "ABF-space wing rewrite expects 0 < n_nonsingular <= n_abf: sqrt_coulomb_threshold="
+            << sqrt_coulomb_threshold << ", n_nonsingular=" << n_nonsingular_in << ", n_abf=" << n_abf;
+        throw LIBRPA_RUNTIME_ERROR(oss.str());
+    }
+    if (static_cast<std::size_t>(ifreq) >= wing_mu.size() || static_cast<std::size_t>(ifreq) >= head.size())
+        throw LIBRPA_RUNTIME_ERROR("head/wing data unavailable for the requested frequency");
+    const auto &wing_mu_ifreq = wing_mu.at(ifreq);
+    if (wing_mu_ifreq.nr() != n_abf || wing_mu_ifreq.nc() != 3)
+        throw LIBRPA_RUNTIME_ERROR("ABF-space wing rewrite expects an n_abf x 3 wing_mu");
+
+    // Host ScaLAPACK layouts: the same block sizes as the caller's descriptor.
+    const int mb = desc_nabf_nabf_opt.mb();
+    const int nb = desc_nabf_nabf_opt.nb();
+    ArrayDesc rewrite_desc(blacs_h);
+    rewrite_desc.init(n_abf, n_abf, mb, nb, 0, 0);
+    rewrite_desc.set_linear_algorithm("scalapack");
+    // Y = [u | X_filtered]: the head channel (largest Coulomb eigenvector) and the
+    // filtered trailing eigenvectors, m = 1 + n_filtered columns.
+    const int m = 1 + n_abf - static_cast<int>(n_nonsingular_in);
+    ArrayDesc desc_y(blacs_h), desc_wing(blacs_h), desc_small(blacs_h), desc_cart(blacs_h);
+    desc_y.init(n_abf, m, mb, nb, 0, 0);
+    desc_wing.init(n_abf, 3, mb, nb, 0, 0);
+    desc_small.init(m, m, mb, nb, 0, 0);
+    desc_cart.init(3, 3, mb, nb, 0, 0);
+    for (auto *d : {&desc_y, &desc_wing, &desc_small, &desc_cart})
+        d->set_linear_algorithm("scalapack");
+    const auto storage = [](const ArrayDesc &d) {
+        return std::max<std::size_t>(1, std::size_t(d.lld()) * d.n_loc());
+    };
+    const std::size_t full_count = storage(rewrite_desc);
+    const std::size_t work_count = std::max(full_count, storage(desc_wing));
+    const std::size_t small_count = std::max(storage(desc_small), storage(desc_cart));
+
+    std::vector<Z> y_host(storage(desc_y));
+    ScalapackConnector::pgemr2d_f(n_abf, 1, coul_eigen_block.ptr(), 1, 1,
+                                  desc_nabf_nabf_opt.desc, y_host.data(), 1, 1, desc_y.desc,
+                                  blacs_h.ictxt);
+    if (m > 1)
+    {
+        ScalapackConnector::pgemr2d_f(n_abf, m - 1, coul_eigen_block.ptr(), 1,
+                                      static_cast<int>(n_nonsingular_in) + 1,
+                                      desc_nabf_nabf_opt.desc, y_host.data(), 1, 2, desc_y.desc,
+                                      blacs_h.ictxt);
+    }
+    // Distribute the replicated wing_mu(mu, alpha) into the n_abf x 3 layout.
+    std::vector<Z> factor(work_count), scratch(work_count), small(small_count),
+        weighted_wing(storage(desc_wing));
+    for (int j = 0; j < desc_wing.n_loc(); ++j)
+        for (int i = 0; i < desc_wing.m_loc(); ++i)
+            scratch[i + desc_wing.lld() * j] =
+                wing_mu_ifreq(desc_wing.indx_l2g_r(i), desc_wing.indx_l2g_c(j));
+    // factor holds sqrt(V); Z = sqrt(V) * wing_mu
+    if (sqrtv_block.size())
+        std::copy_n(sqrtv_block.ptr(), sqrtv_block.size(), factor.data());
+    LaConnector::pgemm('N', 'N', n_abf, 3, n_abf, C_ONE, factor.data(), 1, 1, rewrite_desc,
+                       scratch.data(), 1, 1, desc_wing, C_ZERO, weighted_wing.data(), 1, 1,
+                       desc_wing);
+    std::vector<Z> empty_e(eps_block.size() ? 0 : full_count);
+    this->rewrite_eps_abf_space(eps_block.size() ? eps_block.ptr() : empty_e.data(),
+                                factor.data(), scratch.data(), small.data(), y_host.data(),
+                                weighted_wing.data(), ifreq, rewrite_desc, desc_y, desc_wing,
+                                desc_small, desc_cart);
+}
+
 void diele_func::rewrite_strict_2d_wc(matrix_m<std::complex<double>> &chi0_block, const int ifreq,
                                       ArrayDesc &desc_nabf_nabf_opt,
                                       const matrix_m<std::complex<double>> &regular_coulomb_basis, const BlacsCtxtHandler *execution_grid)

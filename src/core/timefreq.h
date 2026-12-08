@@ -101,6 +101,9 @@ class TFGrids
         //! built on this grid is zero there. Never use this grid for GW self-energy
         //! integration or inverse transforms.
         void generate_static_export(const TFGrids &source);
+        //! One imported response frequency (including zero), for analytic
+        //! dielectric head/wing evaluation only (LibBSE chi0 screening); not a GW quadrature grid.
+        void generate_single_frequency(double omega);
         //! Generate the even-spaced frequency grid
         void generate_evenspaced(double emin, double interval);
         //! Generate the even-spaced time-frequency grid. @note Currently only for debug use

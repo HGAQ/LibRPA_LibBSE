@@ -478,6 +478,18 @@ public:
         const ArrayDesc &desc, const ArrayDesc &desc_y,
         const ArrayDesc &desc_wing, const ArrayDesc &desc_small,
         const ArrayDesc &desc_cart);
+    // Host-only convenience overload (used by LibBSE chi0 screening): eps_block holds
+    // E = I - sqrt(V)*chi0*sqrt(V) on entry and the Gamma-cell averaged inverse dielectric
+    // matrix on exit, with the filtered Coulomb channels set to zero. It builds
+    // Y = [u | X_filtered] from the descending Coulomb eigenvectors and Z = sqrt(V)*wing_mu,
+    // then delegates to the raw-pointer rewrite above.
+    void rewrite_eps_abf_space(matrix_m<std::complex<double>> &eps_block, const int ifreq,
+                               const matrix_m<std::complex<double>> &sqrtv_block,
+                               const matrix_m<std::complex<double>> &coul_eigen_block,
+                               const ArrayDesc &desc_nabf_nabf_opt,
+                               std::size_t n_nonsingular_in,
+                               double sqrt_coulomb_threshold,
+                               bool use_cholesky, bool use_device);
     void cal_strict_2d_wc(const int ifreq, ArrayDesc &desc_nabf_nabf_opt, ArrayDesc &desc_body,
                           const matrix_m<std::complex<double>> &regular_coulomb_basis, const BlacsCtxtHandler *execution_grid = nullptr);
     void assign_chi0(matrix_m<std::complex<double>> &chi0_block,
