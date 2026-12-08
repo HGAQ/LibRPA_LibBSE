@@ -140,8 +140,11 @@ cs_libri_cplx_map_t conjugate_cs_libri_cplx(const cs_libri_cplx_map_t &cs_cplx)
         {
             const auto &JR = JR_C.first;
             const auto &cs_tile = JR_C.second;
-            // conj(C^P_{ab}) elementwise, same (aux, AO_I, AO_J) layout
-            RI::Tensor<std::complex<double>> cs_tile_conj(cs_tile.shape);
+            // conj(C^P_{ab}) elementwise, same (aux, AO_I, AO_J) layout.
+            // The copy keeps the shape (shape is private in the non-LibRI stub); the data
+            // array is replaced by an own copy so that the input tile is not modified.
+            RI::Tensor<std::complex<double>> cs_tile_conj = cs_tile;
+            cs_tile_conj.data = std::make_shared<std::valarray<std::complex<double>>>(*cs_tile.data);
             const std::size_t n_values = cs_tile.data->size();
             for (std::size_t i_value = 0; i_value < n_values; i_value++)
             {
