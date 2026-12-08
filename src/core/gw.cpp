@@ -1505,7 +1505,8 @@ void G0W0::build_spacetime(
     const AtomicBasis *basis_aux_compressed,
     const AtomicBasis *basis_aux_unfold,
     const BlacsCtxtHandler *blacs_ctxt_h,
-    const ArrayDesc *desc_wfc_in)
+    const ArrayDesc *desc_wfc_in,
+    std::map<double, std::map<Vector3_Order<int>, Matd>> *Wc_gamma_freq_R)
 {
     using global::profiler;
     using global::lib_printf_root;
@@ -1622,9 +1623,8 @@ void G0W0::build_spacetime(
         }
 
         profiler.start("g0w0_build_spacetime_wt_ft_wc", "Tranform Wc (q,w) -> (q,t)");
-        auto Wc_tau_q = CT_Wc_freq2time_q(comm_h, *basis_aux_compressed, *Wc_freq_q_atom_pair, tfg,
+        auto Wc_tau_q = CT_Wc_freq2time_q(comm_h, *basis_aux_compressed, std::move(*Wc_freq_q_atom_pair), tfg,
                                           pbc.get_n_cells_bvk(), pbc.Rlist, wc_qlist);
-        Wc_freq_q_atom_pair->clear();
         release_free_mem();
         profiler.stop("g0w0_build_spacetime_wt_ft_wc");
 
@@ -1711,7 +1711,7 @@ void G0W0::build_spacetime(
         profiler.start("g0w0_build_spacetime_ct_ft_wc", "Transform Wc (q,w) -> (R,t)");
         const bool use_real_dense_wc = global::dev_opts.use_real_dense_gw_wc
                                        && !use_complex_tensor && !output_wc_rf;
-        if (global::dev_opts.use_real_dense_gw_wc && !use_real_dense_wc)
+        if (Wc_gamma_freq_R == nullptr && global::dev_opts.use_real_dense_gw_wc && !use_real_dense_wc)
         {
             lib_printf_root(
                 "Developer real dense Wc path disabled for %s\n",
@@ -1719,24 +1719,26 @@ void G0W0::build_spacetime(
         }
 
         profiler.start("g0w0_build_spacetime_ct_ft_real_work", "Perform transformation");
-        if (use_real_dense_wc)
+        if (Wc_gamma_freq_R != nullptr || use_real_dense_wc)
         {
-            lib_printf_root("Using developer real-storage dense Wc CT/FT path\n");
-            auto Wc_tau_R_blacs = CT_FT_Wc_freq_q_real(
-                comm_h, Wc_freq_q, pbc, tfg, &ad_Wc, &atbasis_abf,
-                &qpoint_view, &symmetry_context);
+            if (Wc_gamma_freq_R == nullptr)
+                lib_printf_root("Using developer real-storage dense Wc CT/FT path\n");
+            auto Wc_tau_R_blacs = Wc_gamma_freq_R != nullptr
+                ? CT_Wc_gamma_real(*Wc_gamma_freq_R, pbc, tfg, output_wc_rf,
+                    ifreq_output_wc_start, ifreq_output_wc_end, output_wc_rf_atom_pair,
+                    output_dir, ad_Wc, atbasis_abf)
+                : CT_FT_Wc_freq_q_real(comm_h, Wc_freq_q, pbc, tfg, &ad_Wc, &atbasis_abf,
+                                         &qpoint_view, &symmetry_context);
             release_free_mem();
             profiler.stop("g0w0_build_spacetime_ct_ft_real_work");
-            prepare_dense_wc_libri<double>(Wc_tau_R_blacs, tau_Wc_libri,
-                                           atbasis_abf, ad_Wc);
+            prepare_dense_wc_libri<double>(Wc_tau_R_blacs, tau_Wc_libri, atbasis_abf, ad_Wc);
         }
         else
         {
             auto Wc_tau_R_blacs = CT_FT_Wc_freq_q(
                 comm_h, Wc_freq_q, pbc, tfg, true, output_wc_rf,
                 ifreq_output_wc_start, ifreq_output_wc_end, output_wc_rf_atom_pair,
-                output_dir, &ad_Wc, &atbasis_abf, &qpoint_view, &symmetry_context,
-                blacs_ctxt_h);
+                output_dir, &ad_Wc, &atbasis_abf, &qpoint_view, &symmetry_context);
             release_free_mem();
             profiler.stop("g0w0_build_spacetime_ct_ft_real_work");
             if (use_complex_tensor)

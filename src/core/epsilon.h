@@ -75,10 +75,26 @@ void project_from_retained_coulomb_basis(std::complex<double>* matrix,
     const std::complex<double>* eigenvectors, std::complex<double>* scratch,
     int retained, const ArrayDesc& desc);
 
-std::map<double, std::map<Vector3_Order<double>, Matz>> compute_Wc_freq_q(
-    Chi0 &chi0, const atpair_k_cplx_mat_t &coulmat_eps, atpair_k_cplx_mat_t &coulmat_wc,
+//! Collectively reject local W tiles beyond matrix_m's int indexing limit.
+//! Checks descriptor dimensions only; no matrix storage is allocated.
+void validate_wc_local_matrix_size(const ArrayDesc &desc, const MpiCommHandler &dataset_comm);
+
+template <typename T>
+using WcFreqQ = std::map<double, std::map<Vector3_Order<double>, matrix_m<T>>>;
+
+struct WcFreqQResult
+{
+    WcFreqQ<double> real_q;
+    WcFreqQ<std::complex<double>> complex_q;
+};
+
+//! Only eligible scalar single-Gamma real-basis calculations populate real_q.
+//! Spinor, multi-k, full head/wing and symmetry-restored calculations populate complex_q.
+//! Imaginary-frequency scalar head targets are real, matching the public dielectric input.
+WcFreqQResult compute_Wc_freq_q(
+    Chi0 &chi0, const atpair_k_cplx_mat_t &coulmat_eps, const atpair_k_cplx_mat_t &coulmat_wc,
     double sqrt_coulomb_threshold, const bool replace_w_head, int option_dielect_func,
-    const std::vector<std::complex<double>> &epsmac_LF_imagfreq, diele_func *df_headwing,
+    const std::vector<double> &epsmac_LF_imagfreq, diele_func *df_headwing,
     const BlacsCtxtHandler &blacs_h, const librpa_int::ArrayDesc &ad, bool debug = false,
     const char *output_dir = ".",
     bool use_gpu_replace_scalapack = false, const std::string &eigensolver_method = "scalapack",
@@ -109,8 +125,7 @@ std::map<double, std::map<Vector3_Order<int>, Matz>> FT_Wc_freq_q(
     const AtomicBasis *atbasis_Wc = nullptr,
     const ArrayDesc *ad_Wc = nullptr);
 
-//! Mixed host cosine GEMM can borrow a caller-owned CPU handle; the owner must
-//! outlive this call. Missing CPU handles retain the local self-grid fallback.
+//! Dense Wc(q,iw) -> complex Wc(R,tau).
 std::map<double, std::map<Vector3_Order<int>, Matz>> CT_FT_Wc_freq_q(
     const MpiCommHandler &comm_h,
     std::map<double, std::map<Vector3_Order<double>, Matz>> &Wc_freq_q,
@@ -120,8 +135,14 @@ std::map<double, std::map<Vector3_Order<int>, Matz>> CT_FT_Wc_freq_q(
     const std::string &output_dir = ".", const ArrayDesc *ad_Wc = nullptr,
     const AtomicBasis *atbasis_Wc = nullptr,
     const SymmetryQPointView *qpoint_view = nullptr,
-    const SymmetryContext *symmetry_context = nullptr,
-    const BlacsCtxtHandler *mixed_cpu_owner = nullptr);
+    const SymmetryContext *symmetry_context = nullptr);
+
+//! Cosine-transform real Gamma Wc at R=0, consuming the frequency tiles.
+std::map<double, std::map<Vector3_Order<int>, Matd>> CT_Wc_gamma_real(
+    std::map<double, std::map<Vector3_Order<int>, Matd>> &Wc_freq_R,
+    const PeriodicBoundaryData &pbc, const TFGrids &tfg, bool output_wc_rf,
+    int ifreq_output_wc_start, int ifreq_output_wc_end, bool output_wc_rf_atom_pair,
+    const std::string &output_dir, const ArrayDesc &ad_Wc, const AtomicBasis &atbasis_Wc);
 
 //! Dense Wc(q,iw) -> real Wc(R,tau), consuming Wc_freq_q.
 std::map<double, std::map<Vector3_Order<int>, Matd>> CT_FT_Wc_freq_q_real(
@@ -146,14 +167,14 @@ CT_FT_Wc_q2R_freq2time(
     const TFGrids &tfg, const PeriodicBoundaryData &pbc, const std::vector<Vector3_Order<int>> &Rlist,
     const std::string &output_dir);
 
-/// @brief Wc(q,w) -> Wc(q,t)
+/// @brief Wc(q,w) -> Wc(q,t). Move the input map to reuse its tiles.
 std::map<double, atom_mapping<std::map<Vector3_Order<double>, matrix_m<std::complex<double>>>>::pair_t_old>
 CT_Wc_freq2time_q(
     const MpiCommHandler &comm_h,
     const AtomicBasis &atbasis_abf,
-    const std::map<double,
+    std::map<double,
               atom_mapping<std::map<Vector3_Order<double>, matrix_m<cplxdb>>>::pair_t_old>
-        &Wc_freq_q,
+        Wc_freq_q,
     const TFGrids &tfg, const int &n_kpoints, const std::vector<Vector3_Order<int>> &Rlist,
     const std::vector<Vector3_Order<double>> &qlist);
 
